@@ -8,10 +8,11 @@ import db from "./db.js";
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
+
 const PORT = process.env.PORT || 3000;
 
 function verifyTelegram(initData) {
-  if (!process.env.BOT_TOKEN) return process.env.NODE_ENV !== "production";
+  if (!process.env.BOT_TOKEN) return false;
   if (!initData) return false;
 
   const params = new URLSearchParams(initData);
@@ -38,7 +39,9 @@ function telegramAuth(req, res, next) {
   const initData = req.headers["x-telegram-init-data"];
 
   if (!verifyTelegram(initData)) {
-    return res.status(401).json({ error: "Не удалось подтвердить Telegram-пользователя" });
+    return res.status(401).json({
+      error: "Не удалось подтвердить Telegram-пользователя"
+    });
   }
 
   try {
@@ -53,7 +56,9 @@ function telegramAuth(req, res, next) {
 
 function admin(req, res, next) {
   const adminIds = (process.env.ADMIN_IDS || "")
-    .split(",").map(id => id.trim()).filter(Boolean);
+    .split(",")
+    .map(id => id.trim())
+    .filter(Boolean);
 
   if (!req.tgUser?.id || !adminIds.includes(String(req.tgUser.id))) {
     return res.status(403).json({ error: "Нет доступа" });
@@ -73,7 +78,7 @@ async function notifyAdmins(text) {
         body: JSON.stringify({ chat_id: id, text })
       });
     } catch (e) {
-      console.error("Telegram notification failed", e);
+      console.error("Telegram notification failed:", e.message);
     }
   }
 }
@@ -87,9 +92,9 @@ app.get("/api/products", (_req, res) => {
   res.json(rows);
 });
 
-// Профиль покупателя
+// Профиль
 app.get("/api/profile", telegramAuth, (req, res) => {
-  const id = String(req.tgUser.id || "guest");
+  const id = String(req.tgUser.id);
 
   res.json(
     db.prepare("SELECT * FROM profiles WHERE telegram_id=?").get(id) ||
@@ -98,7 +103,7 @@ app.get("/api/profile", telegramAuth, (req, res) => {
 });
 
 app.post("/api/profile", telegramAuth, (req, res) => {
-  const id = String(req.tgUser.id || "guest");
+  const id = String(req.tgUser.id);
   const { name, room } = req.body;
 
   if (!String(name || "").trim() || !String(room || "").trim()) {
@@ -118,7 +123,7 @@ app.post("/api/profile", telegramAuth, (req, res) => {
 app.get("/api/orders", telegramAuth, (req, res) => {
   res.json(
     db.prepare("SELECT * FROM orders WHERE telegram_id=? ORDER BY id DESC")
-      .all(String(req.tgUser.id || "guest"))
+      .all(String(req.tgUser.id))
       .map(o => ({ ...o, items: JSON.parse(o.items) }))
   );
 });
@@ -149,12 +154,16 @@ app.post("/api/orders", telegramAuth, async (req, res) => {
     safe.push({ ...product, qty });
   }
 
-  const id = String(req.tgUser.id || "guest");
-
   const info = db.prepare(`
     INSERT INTO orders(telegram_id,customer_name,room,items,total)
     VALUES(?,?,?,?,?)
-  `).run(id, String(name).trim(), String(room).trim(), JSON.stringify(safe), total);
+  `).run(
+    String(req.tgUser.id),
+    String(name).trim(),
+    String(room).trim(),
+    JSON.stringify(safe),
+    total
+  );
 
   await notifyAdmins(
     `🛒 Новый заказ #${info.lastInsertRowid}\n` +
@@ -166,12 +175,11 @@ app.post("/api/orders", telegramAuth, async (req, res) => {
   res.json({ ok: true, orderId: info.lastInsertRowid });
 });
 
-// Админка: список всех товаров
+// Админка: товары
 app.get("/api/admin/products", telegramAuth, admin, (_req, res) => {
   res.json(db.prepare("SELECT * FROM products ORDER BY id DESC").all());
 });
 
-// Админка: добавление товара
 app.post("/api/admin/products", telegramAuth, admin, (req, res) => {
   const { name, category, description = "", price, image = "" } = req.body;
 
@@ -180,6 +188,10 @@ app.post("/api/admin/products", telegramAuth, admin, (req, res) => {
     return res.status(400).json({
       error: "Проверьте название, категорию и цену в копейках"
     });
+  }
+
+  if (String(image).length > 9_000_000) {
+    return res.status(400).json({ error: "Фотография слишком большая" });
   }
 
   const info = db.prepare(`
@@ -196,7 +208,6 @@ app.post("/api/admin/products", telegramAuth, admin, (req, res) => {
   res.json({ id: info.lastInsertRowid });
 });
 
-// Админка: редактирование и скрытие товара
 app.patch("/api/admin/products/:id", telegramAuth, admin, (req, res) => {
   const id = Number(req.params.id);
   const product = db.prepare("SELECT * FROM products WHERE id=?").get(id);
@@ -231,13 +242,12 @@ app.patch("/api/admin/products/:id", telegramAuth, admin, (req, res) => {
   res.json({ ok: true });
 });
 
-// Админка: удаление товара
 app.delete("/api/admin/products/:id", telegramAuth, admin, (req, res) => {
   db.prepare("DELETE FROM products WHERE id=?").run(Number(req.params.id));
   res.json({ ok: true });
 });
 
-// Админка: просмотр заказов
+// Админка: заказы
 app.get("/api/admin/orders", telegramAuth, admin, (_req, res) => {
   res.json(
     db.prepare("SELECT * FROM orders ORDER BY id DESC LIMIT 100")
@@ -246,7 +256,6 @@ app.get("/api/admin/orders", telegramAuth, admin, (_req, res) => {
   );
 });
 
-// Админка: изменение статуса заказа
 app.patch("/api/admin/orders/:id", telegramAuth, admin, (req, res) => {
   const allowed = ["Новый", "В сборке", "Готов к выдаче", "Получен", "Отменён"];
 
@@ -260,65 +269,10 @@ app.patch("/api/admin/orders/:id", telegramAuth, admin, (req, res) => {
   res.json({ ok: true });
 });
 
+// Проверка сервера
 app.get("/health", (_req, res) => {
   res.json({ ok: true, shop: "уИваныча" });
 });
-
-app.listen(PORT, () => {
-  console.log(`уИваныча API listening on ${PORT}`);
-});
-
-async function startBot() {
-  if (!process.env.BOT_TOKEN || !process.env.WEBAPP_URL) {
-    console.log("BOT_TOKEN или WEBAPP_URL не заданы — запуск бота пропущен.");
-    return;
-  }
-
-  let offset = 0;
-  const base = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
-
-  console.log("Telegram bot polling started");
-
-  while (true) {
-    try {
-      const response = await fetch(`${base}/getUpdates?timeout=25&offset=${offset}`);
-      const payload = await response.json();
-
-      if (!payload.ok) {
-        await new Promise(r => setTimeout(r, 3000));
-        continue;
-      }
-
-      for (const update of payload.result || []) {
-        offset = update.update_id + 1;
-        const message = update.message;
-
-        if (message?.text?.startsWith("/start")) {
-          await fetch(`${base}/sendMessage`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              chat_id: message.chat.id,
-              text: "Добро пожаловать в магазин уИваныча! 🛍️\nЗаказывайте товары и забирайте их в общежитии.",
-              reply_markup: {
-                inline_keyboard: [[{
-                  text: "Открыть магазин",
-                  web_app: { url: process.env.WEBAPP_URL }
-                }]]
-              }
-            })
-          });
-        }
-      }
-    } catch (e) {
-      console.error("Bot polling error:", e.message);
-      await new Promise(r => setTimeout(r, 3000));
-    }
-  }
-}
-
-startBot();
-
 
 // Telegram-бот
 async function startBot() {
@@ -338,6 +292,7 @@ async function startBot() {
       const payload = await response.json();
 
       if (!payload.ok) {
+        console.error("Telegram getUpdates error:", payload.description);
         await new Promise(r => setTimeout(r, 3000));
         continue;
       }
@@ -369,5 +324,9 @@ async function startBot() {
     }
   }
 }
+
+app.listen(PORT, () => {
+  console.log(`уИваныча API listening on ${PORT}`);
+});
 
 startBot();
