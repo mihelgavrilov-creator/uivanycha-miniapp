@@ -7,11 +7,12 @@ const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
 
+const API_URL = "https://uivanycha-miniapp.onrender.com";
 const money = n => `${(n / 100).toFixed(2).replace(".", ",")} ₽`;
 const initData = tg?.initData || "";
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, {
+  const r = await fetch(API_URL + path, {
     ...opts,
     headers: {
       "content-type": "application/json",
@@ -64,9 +65,8 @@ function App() {
 
     api("/api/profile")
       .then(setProfile)
-      .catch(() => {});
+      .catch(e => setMessage(e.message));
 
-    // Проверяем, есть ли у пользователя права администратора
     api("/api/admin/products")
       .then(data => {
         setIsAdmin(true);
@@ -162,7 +162,6 @@ function App() {
     }
   }
 
-  // Выбор фотографии с телефона
   function selectPhoto(e) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -256,8 +255,7 @@ function App() {
 
       resetProductForm();
       await loadAdmin();
-      const publicProducts = await api("/api/products");
-      setProducts(publicProducts);
+      setProducts(await api("/api/products"));
     } catch (e) {
       setMessage(e.message);
     } finally {
@@ -526,11 +524,7 @@ function App() {
             />
 
             <label>Фотография товара</label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={selectPhoto}
-            />
+            <input type="file" accept="image/*" onChange={selectPhoto} />
 
             {productForm.image && (
               <div className="photo">
@@ -642,4 +636,5 @@ function App() {
 }
 
 createRoot(document.getElementById("root")).render(<App />);
+
 
