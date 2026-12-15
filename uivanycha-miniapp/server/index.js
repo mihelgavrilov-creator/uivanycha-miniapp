@@ -268,6 +268,58 @@ app.listen(PORT, () => {
   console.log(`уИваныча API listening on ${PORT}`);
 });
 
+async function startBot() {
+  if (!process.env.BOT_TOKEN || !process.env.WEBAPP_URL) {
+    console.log("BOT_TOKEN или WEBAPP_URL не заданы — запуск бота пропущен.");
+    return;
+  }
+
+  let offset = 0;
+  const base = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
+
+  console.log("Telegram bot polling started");
+
+  while (true) {
+    try {
+      const response = await fetch(`${base}/getUpdates?timeout=25&offset=${offset}`);
+      const payload = await response.json();
+
+      if (!payload.ok) {
+        await new Promise(r => setTimeout(r, 3000));
+        continue;
+      }
+
+      for (const update of payload.result || []) {
+        offset = update.update_id + 1;
+        const message = update.message;
+
+        if (message?.text?.startsWith("/start")) {
+          await fetch(`${base}/sendMessage`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              chat_id: message.chat.id,
+              text: "Добро пожаловать в магазин уИваныча! 🛍️\nЗаказывайте товары и забирайте их в общежитии.",
+              reply_markup: {
+                inline_keyboard: [[{
+                  text: "Открыть магазин",
+                  web_app: { url: process.env.WEBAPP_URL }
+                }]]
+              }
+            })
+          });
+        }
+      }
+    } catch (e) {
+      console.error("Bot polling error:", e.message);
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+}
+
+startBot();
+
+
 // Telegram-бот
 async function startBot() {
   if (!process.env.BOT_TOKEN || !process.env.WEBAPP_URL) {
