@@ -25,15 +25,11 @@ function verifyTelegram(initData) {
     .map(([k, v]) => `${k}=${v}`)
     .join("\n");
 
-  const secret = crypto
-    .createHmac("sha256", "WebAppData")
-    .update(process.env.BOT_TOKEN)
-    .digest();
+  const secret = crypto.createHmac("sha256", "WebAppData")
+    .update(process.env.BOT_TOKEN).digest();
 
-  const calculated = crypto
-    .createHmac("sha256", secret)
-    .update(dataCheckString)
-    .digest("hex");
+  const calculated = crypto.createHmac("sha256", secret)
+    .update(dataCheckString).digest("hex");
 
   return calculated === hash;
 }
@@ -42,9 +38,7 @@ function telegramAuth(req, res, next) {
   const initData = req.headers["x-telegram-init-data"];
 
   if (!verifyTelegram(initData)) {
-    return res.status(401).json({
-      error: "Не удалось подтвердить Telegram-пользователя"
-    });
+    return res.status(401).json({ error: "Не удалось подтвердить Telegram-пользователя" });
   }
 
   try {
@@ -57,17 +51,11 @@ function telegramAuth(req, res, next) {
   next();
 }
 
-// Доступ только для Telegram ID из ADMIN_IDS
 function admin(req, res, next) {
   const adminIds = (process.env.ADMIN_IDS || "")
-    .split(",")
-    .map(id => id.trim())
-    .filter(Boolean);
+    .split(",").map(id => id.trim()).filter(Boolean);
 
-  if (
-    !req.tgUser?.id ||
-    !adminIds.includes(String(req.tgUser.id))
-  ) {
+  if (!req.tgUser?.id || !adminIds.includes(String(req.tgUser.id))) {
     return res.status(403).json({ error: "Нет доступа" });
   }
 
@@ -90,7 +78,7 @@ async function notifyAdmins(text) {
   }
 }
 
-// Товары
+// Каталог
 app.get("/api/products", (_req, res) => {
   const rows = db.prepare(
     "SELECT * FROM products WHERE available=1 ORDER BY id DESC"
@@ -99,7 +87,7 @@ app.get("/api/products", (_req, res) => {
   res.json(rows);
 });
 
-// Профиль
+// Профиль покупателя
 app.get("/api/profile", telegramAuth, (req, res) => {
   const id = String(req.tgUser.id || "guest");
 
@@ -138,15 +126,9 @@ app.get("/api/orders", telegramAuth, (req, res) => {
 app.post("/api/orders", telegramAuth, async (req, res) => {
   const { name, room, items } = req.body;
 
-  if (
-    !String(name || "").trim() ||
-    !String(room || "").trim() ||
-    !Array.isArray(items) ||
-    !items.length
-  ) {
-    return res.status(400).json({
-      error: "Заполните имя, комнату и корзину"
-    });
+  if (!String(name || "").trim() || !String(room || "").trim() ||
+      !Array.isArray(items) || !items.length) {
+    return res.status(400).json({ error: "Заполните имя, комнату и корзину" });
   }
 
   let total = 0;
@@ -160,9 +142,7 @@ app.post("/api/orders", telegramAuth, async (req, res) => {
     const qty = Math.max(1, Math.min(50, Number(item.qty) || 1));
 
     if (!product) {
-      return res.status(400).json({
-        error: "Один из товаров больше недоступен"
-      });
+      return res.status(400).json({ error: "Один из товаров больше недоступен" });
     }
 
     total += product.price * qty;
@@ -174,41 +154,29 @@ app.post("/api/orders", telegramAuth, async (req, res) => {
   const info = db.prepare(`
     INSERT INTO orders(telegram_id,customer_name,room,items,total)
     VALUES(?,?,?,?,?)
-  `).run(
-    id,
-    String(name).trim(),
-    String(room).trim(),
-    JSON.stringify(safe),
-    total
-  );
+  `).run(id, String(name).trim(), String(room).trim(), JSON.stringify(safe), total);
 
   await notifyAdmins(
     `🛒 Новый заказ #${info.lastInsertRowid}\n` +
     `${name}, комната ${room}\n` +
     `${safe.map(x => `${x.name} × ${x.qty}`).join("\n")}\n` +
-    `Итого: ${(total / 100).toFixed(2)} ₽\n` +
-    `Самовывоз в общежитии.`
+    `Итого: ${(total / 100).toFixed(2)} ₽\nСамовывоз в общежитии.`
   );
 
   res.json({ ok: true, orderId: info.lastInsertRowid });
 });
 
-// Админка: товары
+// Админка: список всех товаров
 app.get("/api/admin/products", telegramAuth, admin, (_req, res) => {
-  res.json(
-    db.prepare("SELECT * FROM products ORDER BY id DESC").all()
-  );
+  res.json(db.prepare("SELECT * FROM products ORDER BY id DESC").all());
 });
 
+// Админка: добавление товара
 app.post("/api/admin/products", telegramAuth, admin, (req, res) => {
   const { name, category, description = "", price, image = "" } = req.body;
 
-  if (
-    !name ||
-    !category ||
-    !Number.isInteger(Number(price)) ||
-    Number(price) < 0
-  ) {
+  if (!String(name || "").trim() || !String(category || "").trim() ||
+      !Number.isInteger(Number(price)) || Number(price) < 0) {
     return res.status(400).json({
       error: "Проверьте название, категорию и цену в копейках"
     });
@@ -217,28 +185,59 @@ app.post("/api/admin/products", telegramAuth, admin, (req, res) => {
   const info = db.prepare(`
     INSERT INTO products(name,category,description,price,image)
     VALUES(?,?,?,?,?)
-  `).run(name, category, description, Number(price), image);
+  `).run(
+    String(name).trim(),
+    String(category).trim(),
+    String(description),
+    Number(price),
+    String(image)
+  );
 
   res.json({ id: info.lastInsertRowid });
 });
 
+// Админка: редактирование и скрытие товара
 app.patch("/api/admin/products/:id", telegramAuth, admin, (req, res) => {
-  const { available } = req.body;
+  const id = Number(req.params.id);
+  const product = db.prepare("SELECT * FROM products WHERE id=?").get(id);
 
-  db.prepare("UPDATE products SET available=? WHERE id=?")
-    .run(available ? 1 : 0, Number(req.params.id));
+  if (!product) {
+    return res.status(404).json({ error: "Товар не найден" });
+  }
+
+  const name = req.body.name !== undefined ? String(req.body.name).trim() : product.name;
+  const category = req.body.category !== undefined ? String(req.body.category).trim() : product.category;
+  const description = req.body.description !== undefined ? String(req.body.description) : product.description;
+  const price = req.body.price !== undefined ? Number(req.body.price) : product.price;
+  const image = req.body.image !== undefined ? String(req.body.image) : product.image;
+  const available = req.body.available !== undefined
+    ? (req.body.available ? 1 : 0)
+    : product.available;
+
+  if (!name || !category || !Number.isInteger(price) || price < 0) {
+    return res.status(400).json({ error: "Проверьте название, категорию и цену" });
+  }
+
+  if (image.length > 9_000_000) {
+    return res.status(400).json({ error: "Фотография слишком большая" });
+  }
+
+  db.prepare(`
+    UPDATE products
+    SET name=?, category=?, description=?, price=?, image=?, available=?
+    WHERE id=?
+  `).run(name, category, description, price, image, available, id);
 
   res.json({ ok: true });
 });
 
-app.delete("/api/admin/products/:id", telegramAuth, admin, (_req, res) => {
-  db.prepare("DELETE FROM products WHERE id=?")
-    .run(Number(_req.params.id));
-
+// Админка: удаление товара
+app.delete("/api/admin/products/:id", telegramAuth, admin, (req, res) => {
+  db.prepare("DELETE FROM products WHERE id=?").run(Number(req.params.id));
   res.json({ ok: true });
 });
 
-// Админка: заказы
+// Админка: просмотр заказов
 app.get("/api/admin/orders", telegramAuth, admin, (_req, res) => {
   res.json(
     db.prepare("SELECT * FROM orders ORDER BY id DESC LIMIT 100")
@@ -247,14 +246,9 @@ app.get("/api/admin/orders", telegramAuth, admin, (_req, res) => {
   );
 });
 
+// Админка: изменение статуса заказа
 app.patch("/api/admin/orders/:id", telegramAuth, admin, (req, res) => {
-  const allowed = [
-    "Новый",
-    "В сборке",
-    "Готов к выдаче",
-    "Получен",
-    "Отменён"
-  ];
+  const allowed = ["Новый", "В сборке", "Готов к выдаче", "Получен", "Отменён"];
 
   if (!allowed.includes(req.body.status)) {
     return res.status(400).json({ error: "Недопустимый статус" });
@@ -308,12 +302,10 @@ async function startBot() {
               chat_id: message.chat.id,
               text: "Добро пожаловать в магазин уИваныча! 🛍️\nЗаказывайте товары и забирайте их в общежитии.",
               reply_markup: {
-                inline_keyboard: [[
-                  {
-                    text: "Открыть магазин",
-                    web_app: { url: process.env.WEBAPP_URL }
-                  }
-                ]]
+                inline_keyboard: [[{
+                  text: "Открыть магазин",
+                  web_app: { url: process.env.WEBAPP_URL }
+                }]]
               }
             })
           });
